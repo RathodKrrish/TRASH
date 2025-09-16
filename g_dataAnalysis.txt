@@ -1,0 +1,155 @@
+# ========================================
+# 1. Load and Inspect Dataset
+# ========================================
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+from pandas.plotting import scatter_matrix
+from sklearn.decomposition import PCA
+
+# Load dataset
+df = pd.read_csv("goibibo_flights_data.csv")   # <-- change path if needed
+print("Shape:", df.shape)
+print("\nDtypes:\n", df.dtypes)
+print("\nMissing values:\n", df.isna().sum())
+df.head()
+
+
+# ========================================
+# 2. Feature Engineering
+# ========================================
+
+# Parse duration like '2h 30m' into minutes
+def parse_duration(x):
+    try:
+        s = str(x)
+        hours, mins = 0, 0
+        if 'h' in s:
+            parts = s.split('h')
+            hours = int(parts[0].strip())
+            if 'm' in parts[1]:
+                mins = int(parts[1].replace('m','').strip())
+        elif 'm' in s:
+            mins = int(s.replace('m','').strip())
+        return hours*60 + mins
+    except:
+        return np.nan
+
+if 'duration' in df.columns:
+    df['duration_mins'] = df['duration'].apply(parse_duration)
+
+# Convert price/fare-like columns into numeric
+for c in df.columns:
+    if 'price' in c.lower() or 'fare' in c.lower() or 'amount' in c.lower():
+        df[c+'_num'] = pd.to_numeric(df[c].astype(str).str.replace(r'[^0-9.]','', regex=True), errors='coerce')
+
+# Parse datetime-like columns
+for col in ['dep_time','arr_time','flight date']:
+    if col in df.columns:
+        df[col+'_dt'] = pd.to_datetime(df[col], errors='coerce')
+
+df.head()
+
+
+
+# ========================================
+# 3. Univariate Analysis
+# ========================================
+
+# Numeric columns
+num_cols = df.select_dtypes(include='number').columns.tolist()
+print("Numeric columns:", num_cols)
+
+# Histograms & boxplots
+for c in num_cols:
+    if df[c].dropna().empty: 
+        continue
+    plt.figure(figsize=(6,4))
+    df[c].dropna().hist(bins=40)
+    plt.title(f'Histogram of {c}')
+    plt.xlabel(c); plt.ylabel('count')
+    plt.show()
+
+    plt.figure(figsize=(6,2))
+    plt.boxplot(df[c].dropna().values, vert=False)
+    plt.title(f'Boxplot of {c}')
+    plt.show()
+
+# Categorical columns
+cat_cols = df.select_dtypes(include=['object','category']).columns.tolist()
+print("Categorical columns:", cat_cols[:10])
+
+for c in cat_cols[:6]:   # limit to first 6
+    vc = df[c].value_counts().head(20)
+    plt.figure(figsize=(8,4))
+    vc.plot.bar()
+    plt.title(f'Top categories in {c}')
+    plt.xlabel(c); plt.ylabel('count')
+    plt.show()
+
+
+ # ========================================
+# 4. Bivariate Analysis
+# ========================================
+
+# Correlation matrix
+if len(num_cols) >= 2:
+    corr = df[num_cols].corr()
+    print(corr)
+    plt.figure(figsize=(6,5))
+    plt.imshow(corr, aspect='auto', cmap="coolwarm")
+    plt.colorbar()
+    plt.xticks(range(len(num_cols)), num_cols, rotation=90)
+    plt.yticks(range(len(num_cols)), num_cols)
+    plt.title("Correlation Matrix")
+    plt.show()
+
+# Scatter plots for highly correlated pairs
+if len(num_cols) >= 2:
+    corr_unstack = corr.unstack().reset_index()
+    corr_unstack.columns = ['x','y','corr']
+    corr_unstack = corr_unstack[corr_unstack['x']!=corr_unstack['y']]
+    corr_unstack['abs_corr'] = corr_unstack['corr'].abs()
+    top_pairs = corr_unstack.sort_values('abs_corr', ascending=False).head(5)
+    for _, r in top_pairs.iterrows():
+        xcol, ycol = r['x'], r['y']
+        plt.figure(figsize=(6,4))
+        plt.scatter(df[xcol], df[ycol], s=6)
+        plt.xlabel(xcol); plt.ylabel(ycol)
+        plt.title(f'{ycol} vs {xcol} (corr={r["corr"]:.2f})')
+        plt.show()
+
+# Boxplot numeric vs top categorical
+if cat_cols:
+    cat0 = cat_cols[0]
+    top_cats = df[cat0].value_counts().head(5).index.tolist()
+    for num in num_cols[:5]:
+        subset = df[df[cat0].isin(top_cats)][[cat0, num]].dropna()
+        if subset.empty: continue
+        data = [subset[subset[cat0]==c][num].values for c in top_cats]
+        plt.figure(figsize=(8,4))
+        plt.boxplot(data, labels=top_cats)
+        plt.title(f'{num} distribution by {cat0}')
+        plt.show()
+
+
+# ========================================
+# 5. Multivariate Analysis
+# ========================================
+
+# Scatter matrix
+if len(num_cols) >= 2:
+    scatter_matrix(df[num_cols].dropna().sample(n=500, random_state=42), 
+                   diagonal='hist', figsize=(10,10), alpha=0.6)
+    plt.show()
+
+# PCA
+if len(num_cols) >= 2:
+    sample = df[num_cols].dropna().sample(n=2000, random_state=42)
+    pca = PCA(n_components=2)
+    res = pca.fit_transform(sample)
+    plt.figure(figsize=(6,5))
+    plt.scatter(res[:,0], res[:,1], s=6)
+    plt.title("PCA (2 components)")
+    plt.show()
+    print("Explained variance ratios:", pca.explained_variance_ratio_)
